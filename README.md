@@ -1,6 +1,7 @@
 # Gaussian Processes: from scratch, with interactive visuals
 
 [![tests](https://github.com/lunganlungpg/gaussian-process-/actions/workflows/tests.yml/badge.svg)](https://github.com/lunganlungpg/gaussian-process-/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A small, readable Gaussian process (GP) library written in NumPy/SciPy, plus three ways to explore it:
 
@@ -117,3 +118,7 @@ To publish it, go to **Settings → Pages → Deploy from branch → `main` / `d
 * Rasmussen, C. E. & Williams, C. K. I. (2006). *Gaussian Processes for Machine Learning*. MIT Press.
 * Görtler, J., Kehlbeck, R. & Deussen, O. (2019). *A Visual Exploration of Gaussian Processes*. Distill.
 * Snoek, J., Larochelle, H. & Adams, R. P. (2012). *Practical Bayesian Optimization of Machine Learning Algorithms*. NeurIPS.
+
+## License
+
+Released under the [MIT License](LICENSE).
