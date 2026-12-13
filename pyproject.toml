@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gaussian-process"
+version = "0.1.0"
+description = "A from-scratch NumPy Gaussian process library with interactive visualisations"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+viz = ["matplotlib>=3.7", "ipywidgets>=8.0", "jupyterlab>=4.0"]
+test = ["pytest>=7.0", "scikit-learn>=1.2"]
+
+[tool.setuptools]
+packages = ["gaussian_process"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

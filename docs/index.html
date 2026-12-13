@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaussian Process Playground</title>
+<style>
+  :root {
+    --bg: #f8fafc; --panel: #ffffff; --ink: #1f2430; --muted: #6b7280; --line: #e5e7eb;
+    --mean: #2563eb; --band: #93c5fd; --data: #dc2626; --truth: #9ca3af; --acq: #059669;
+    --accent: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --panel: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a;
+            --mean: #60a5fa; --band: #1e3a8a; --data: #f87171; --truth: #6b7280; --acq: #34d399; --accent: #60a5fa; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 18px 24px 6px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--muted); max-width: 900px; }
+  .tabs { display: flex; gap: 6px; padding: 12px 24px 0; }
+  .tab { border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 7px 14px; border-radius: 8px 8px 0 0; cursor: pointer; font: inherit; }
+  .tab.active { border-bottom-color: var(--panel); font-weight: 600; color: var(--accent); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 0 24px 24px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 0 10px 10px 10px; padding: 14px; }
+  aside .card { border-radius: 10px; margin-bottom: 12px; }
+  canvas { width: 100%; display: block; touch-action: none; }
+  #plot { height: 420px; cursor: crosshair; }
+  #acqPlot { height: 120px; margin-top: 6px; }
+  .row { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px; }
+  .row > .card { flex: 1 1 260px; border-radius: 10px; }
+  #covPlot { height: 230px; image-rendering: pixelated; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 2px; }
+  label b { color: var(--ink); font-weight: 600; float: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select, button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  select { width: 100%; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); margin: 6px 0; }
+  h3 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .stat { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 4px; }
+  .eq { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: var(--bg); padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Gaussian Process Playground</h1>
+  <p>Click the plot to add observations, drag them to move, and right-click (or shift-click) to delete. Change the kernel and its hyperparameters to see the prior, the posterior and the covariance update live.</p>
+</header>
+
+<div class="tabs">
+  <button class="tab active" data-mode="regression">Regression</button>
+  <button class="tab" data-mode="prior">Prior explorer</button>
+  <button class="tab" data-mode="bo">Bayesian optimisation</button>
+</div>
+
+<main>
+  <section>
+    <div class="card">
+      <canvas id="plot"></canvas>
+      <canvas id="acqPlot" class="hidden"></canvas>
+      <div class="legend" id="legend">
+        <span><i style="background:var(--mean)"></i>posterior mean μ(x)</span>
+        <span><i style="background:var(--band);height:10px;opacity:.7"></i>μ ± 2σ (95%)</span>
+        <span><i style="background:var(--data);height:8px;width:8px;border-radius:50%"></i>observations</span>
+        <span id="lgTruth" class="hidden"><i style="background:var(--truth)"></i>hidden objective</span>
+        <span id="lgAcq" class="hidden"><i style="background:var(--acq)"></i>acquisition</span>
+      </div>
+    </div>
+    <div class="row">
+      <div class="card">
+        <h3 id="covTitle">Posterior covariance k(x, x′ | data)</h3>
+        <canvas id="covPlot"></canvas>
+        <div class="hint">Bright means strongly correlated. Observations "carve out" the covariance near each data point.</div>
+      </div>
+      <div class="card">
+        <h3>What is being computed</h3>
+        <div class="eq" id="eq">K  = k(X,X) + σ²ₙI
+L  = chol(K)
+α  = Lᵀ\(L\y)
+μ* = k(X,x*)ᵀ α
+v  = L\k(X,x*)
+σ²*= k(x*,x*) − vᵀv
+log p(y|X) = −½yᵀα − Σlog Lᵢᵢ − n/2·log2π</div>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h3>Kernel</h3>
+      <select id="kernel">
+        <option value="rbf">RBF / squared exponential</option>
+        <option value="m12">Matérn ν = 1/2 (exponential)</option>
+        <option value="m32">Matérn ν = 3/2</option>
+        <option value="m52">Matérn ν = 5/2</option>
+        <option value="per">Periodic</option>
+        <option value="rq">Rational quadratic</option>
+        <option value="lin">Linear</option>
+        <option value="rbfper">RBF × Periodic (locally periodic)</option>
+      </select>
+      <label>length scale ℓ <b id="v_ls"></b></label>
+      <input type="range" id="ls" min="-2.3" max="1.6" step="0.01" value="0">
+      <label>signal variance s² <b id="v_sv"></b></label>
+      <input type="range" id="sv" min="-2.3" max="1.6" step="0.01" value="0">
+      <label>noise variance σ²ₙ <b id="v_nv"></b></label>
+      <input type="range" id="nv" min="-9.2" max="0.7" step="0.01" value="-4.6">
+      <div id="perBox"><label>period p <b id="v_per"></b></label>
+      <input type="range" id="per" min="-0.7" max="1.8" step="0.01" value="0.9"></div>
+      <div id="rqBox"><label>mixture α <b id="v_al"></b></label>
+      <input type="range" id="al" min="-2.3" max="2.3" step="0.01" value="0"></div>
+      <div class="btns">
+        <button class="primary" id="optBtn" title="Maximise the log marginal likelihood (Nelder–Mead)">Fit hyperparameters</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Display</h3>
+      <label class="check"><input type="checkbox" id="showBand" checked> 95% credible band</label>
+      <label class="check"><input type="checkbox" id="showSamples" checked> function samples</label>
+      <label>number of samples <b id="v_ns"></b></label>
+      <input type="range" id="ns" min="1" max="10" step="1" value="3">
+      <div class="btns"><button id="resample">Resample</button></div>
+    </div>
+
+    <div class="card" id="dataCard">
+      <h3>Data</h3>
+      <div class="btns">
+        <button data-preset="sine">Noisy sine</button>
+        <button data-preset="sparse">Sparse</button>
+        <button data-preset="periodic">Periodic</button>
+        <button data-preset="step">Step</button>
+        <button data-preset="trend">Trend</button>
+        <button data-preset="clear">Clear</button>
+      </div>
+    </div>
+
+    <div class="card hidden" id="boCard">
+      <h3>Bayesian optimisation</h3>
+      <label>acquisition function</label>
+      <select id="acq">
+        <option value="ei">Expected improvement</option>
+        <option value="ucb">Upper confidence bound (κ = 2)</option>
+        <option value="pi">Probability of improvement</option>
+      </select>
+      <label>objective</label>
+      <select id="obj">
+        <option value="0">Multi-modal wave</option>
+        <option value="1">Narrow peak + broad hill</option>
+        <option value="2">Crop yield vs N rate</option>
+      </select>
+      <label class="check"><input type="checkbox" id="showTruth"> reveal hidden objective</label>
+      <div class="btns">
+        <button class="primary" id="boStep">Next evaluation ▶</button>
+        <button id="boRun">Run 5</button>
+        <button id="boReset">Reset</button>
+      </div>
+      <div class="hint">The GP is a surrogate for an expensive black box. The acquisition function trades off exploring (high σ) against exploiting (high μ).</div>
+    </div>
+
+    <div class="card">
+      <h3>Statistics</h3>
+      <div class="stat"><span>observations n</span><b id="s_n">0</b></div>
+      <div class="stat"><span>log marginal likelihood</span><b id="s_lml">–</b></div>
+      <div class="stat"><span>mean predictive σ</span><b id="s_sd">–</b></div>
+      <div class="stat" id="bestRow"><span>best found</span><b id="s_best">–</b></div>
+    </div>
+  </aside>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- state
+const XMIN = -5, XMAX = 5, YMIN = -3, YMAX = 3, NG = 200;
+const grid = Array.from({ length: NG }, (_, i) => XMIN + (XMAX - XMIN) * i / (NG - 1));
+const $ = id => document.getElementById(id);
+const S = {
+  mode: "regression", kernel: "rbf",
+  p: { ls: 1, sv: 1, nv: 0.01, per: 2.5, al: 1 },
+  X: [], Y: [], seed: 1, ns: 3,
+  bo: { X: [], Y: [] },
+};
+
+// ------------------------------------------------------------- kernels
+function k(a, b, p = S.p, kind = S.kernel) {
+  const r = Math.abs(a - b);
+  switch (kind) {
+    case "rbf": return p.sv * Math.exp(-0.5 * r * r / (p.ls * p.ls));
+    case "m12": return p.sv * Math.exp(-r / p.ls);
+    case "m32": { const t = Math.sqrt(3) * r / p.ls; return p.sv * (1 + t) * Math.exp(-t); }
+    case "m52": { const t = Math.sqrt(5) * r / p.ls; return p.sv * (1 + t + t * t / 3) * Math.exp(-t); }
+    case "per": { const s = Math.sin(Math.PI * r / p.per); return p.sv * Math.exp(-2 * s * s / (p.ls * p.ls)); }
+    case "rq": return p.sv * Math.pow(1 + r * r / (2 * p.al * p.ls * p.ls), -p.al);
+    case "lin": return p.sv * 0.1 * a * b + 0.05;
+    case "rbfper": { const s = Math.sin(Math.PI * r / p.per);
+      return p.sv * Math.exp(-0.5 * r * r / (9 * p.ls * p.ls)) * Math.exp(-2 * s * s / (p.ls * p.ls)); }
+  }
+}
+const usesPeriod = kind => kind === "per" || kind === "rbfper";
+
+// --------------------------------------------------------- linear algebra
+function cholesky(A, n) {          // A: Float64Array n*n, returns lower L
+  const L = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j <= i; j++) {
+      let s = A[i * n + j];
+      for (let m = 0; m < j; m++) s -= L[i * n + m] * L[j * n + m];
+      if (i === j) { if (s <= 0) return null; L[i * n + i] = Math.sqrt(s); }
+      else L[i * n + j] = s / L[j * n + j];
+    }
+  }
+  return L;
+}
+function cholJitter(A, n) {
+  for (let jit = 0, t = 0; t < 8; t++, jit = jit ? jit * 10 : 1e-9) {
+    const B = Float64Array.from(A);
+    for (let i = 0; i < n; i++) B[i * n + i] += jit;
+    const L = cholesky(B, n); if (L) return L;
+  }
+  return null;
+}
+function fwd(L, b, n) { const x = new Float64Array(n);
+  for (let i = 0; i < n; i++) { let s = b[i]; for (let j = 0; j < i; j++) s -= L[i * n + j] * x[j]; x[i] = s / L[i * n + i]; } return x; }
+function bwd(L, b, n) { const x = new Float64Array(n);
+  for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let j = i + 1; j < n; j++) s -= L[j * n + i] * x[j]; x[i] = s / L[i * n + i]; } return x; }
+
+// seeded RNG for stable samples
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function gauss(rng) { let u = 0; while (!u) u = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng()); }
+
+// ------------------------------------------------------------- GP core
+function gpFit(X, Y, p = S.p, kind = S.kernel) {
+  const n = X.length;
+  if (!n) return { n: 0 };
+  const K = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) K[i * n + j] = k(X[i], X[j], p, kind) + (i === j ? p.nv : 0);
+  const L = cholJitter(K, n);
+  if (!L) return null;
+  const alpha = bwd(L, fwd(L, Y, n), n);
+  let lml = -0.5 * n * Math.log(2 * Math.PI);
+  for (let i = 0; i < n; i++) lml += -0.5 * Y[i] * alpha[i] - Math.log(L[i * n + i]);
+  return { n, X, L, alpha, lml, p, kind };
+}
+
+function gpPredict(fit, xs, wantCov) {
+  const m = xs.length, n = fit.n, p = fit.p || S.p, kind = fit.kind || S.kernel;
+  const mu = new Float64Array(m), V = n ? new Float64Array(n * m) : null;
+  for (let j = 0; j < m; j++) {
+    if (!n) continue;
+    const ks = new Float64Array(n);
+    for (let i = 0; i < n; i++) ks[i] = k(fit.X[i], xs[j], p, kind);
+    let s = 0; for (let i = 0; i < n; i++) s += ks[i] * fit.alpha[i];
+    mu[j] = s;
+    const v = fwd(fit.L, ks, n);
+    for (let i = 0; i < n; i++) V[i * m + j] = v[i];
+  }
+  const varr = new Float64Array(m);
+  for (let j = 0; j < m; j++) {
+    let s = k(xs[j], xs[j], p, kind);
+    if (n) for (let i = 0; i < n; i++) s -= V[i * m + j] * V[i * m + j];
+    varr[j] = Math.max(s, 0);
+  }
+  if (!wantCov) return { mu, varr };
+  const C = new Float64Array(m * m);
+  for (let a = 0; a < m; a++) for (let b = a; b < m; b++) {
+    let s = k(xs[a], xs[b], p, kind);
+    if (n) for (let i = 0; i < n; i++) s -= V[i * m + a] * V[i * m + b];
+    C[a * m + b] = C[b * m + a] = s;
+  }
+  return { mu, varr, C };
+}
+
+function drawSamples(pred, count, seed) {
+  const m = grid.length, L = cholJitter(pred.C, m);
+  if (!L) return [];
+  const rng = mulberry(seed), out = [];
+  for (let s = 0; s < count; s++) {
+    const z = Array.from({ length: m }, () => gauss(rng)), f = new Float64Array(m);
+    for (let i = 0; i < m; i++) { let t = pred.mu[i]; for (let j = 0; j <= i; j++) t += L[i * m + j] * z[j]; f[i] = t; }
+    out.push(f);
+  }
+  return out;
+}
+
+// ------------------------------------------- hyperparameter optimisation
+function paramKeys() { const keys = ["ls", "sv", "nv"]; if (usesPeriod(S.kernel)) keys.push("per"); if (S.kernel === "rq") keys.push("al"); return keys; }
+function nelderMead(f, x0, iters = 250) {
+  const d = x0.length; let P = [x0.slice()];
+  for (let i = 0; i < d; i++) { const x = x0.slice(); x[i] += 0.6; P.push(x); }
+  let F = P.map(f);
+  for (let it = 0; it < iters; it++) {
+    const idx = F.map((v, i) => i).sort((a, b) => F[a] - F[b]); P = idx.map(i => P[i]); F = idx.map(i => F[i]);
+    const c = Array(d).fill(0); for (let i = 0; i < d; i++) for (let j = 0; j < d; j++) c[j] += P[i][j] / d;
+    const pt = t => c.map((cj, j) => cj + t * (P[d][j] - cj));
+    const xr = pt(-1), fr = f(xr);
+    if (fr < F[0]) { const xe = pt(-2), fe = f(xe); [P[d], F[d]] = fe < fr ? [xe, fe] : [xr, fr]; }
+    else if (fr < F[d - 1]) { P[d] = xr; F[d] = fr; }
+    else { const xc = pt(0.5), fc = f(xc);
+      if (fc < F[d]) { P[d] = xc; F[d] = fc; }
+      else { for (let i = 1; i <= d; i++) { P[i] = P[i].map((v, j) => P[0][j] + 0.5 * (v - P[0][j])); F[i] = f(P[i]); } } }
+  }
+  const b = F.indexOf(Math.min(...F)); return { x: P[b], f: F[b] };
+}
+function optimise(X, Y, setState = true) {
+  if (X.length < 2) return;
+  const keys = paramKeys(), bounds = { ls: [-2.3, 1.6], sv: [-2.3, 1.6], nv: [-9.2, 0.7], per: [-0.7, 1.8], al: [-2.3, 2.3] };
+  const obj = th => { const p = { ...S.p };
+    for (let i = 0; i < keys.length; i++) { const [lo, hi] = bounds[keys[i]]; if (th[i] < lo || th[i] > hi) return 1e9; p[keys[i]] = Math.exp(th[i]); }
+    const fit = gpFit(X, Y, p); return fit ? -fit.lml : 1e9; };
+  let best = null;
+  const starts = [keys.map(kk => Math.log(S.p[kk]))];
+  const rng = mulberry(42);
+  for (let r = 0; r < 6; r++) starts.push(keys.map(kk => bounds[kk][0] + rng() * (bounds[kk][1] - bounds[kk][0])));
+  for (const s of starts) { const res = nelderMead(obj, s); if (!best || res.f < best.f) best = res; }
+  if (setState) keys.forEach((kk, i) => { S.p[kk] = Math.exp(best.x[i]); });
+  return best;
+}
+
+// -------------------------------------------------- bayesian optimisation
+const OBJECTIVES = [
+  x => Math.sin(1.5 * x) * Math.exp(-0.05 * x * x) + 0.4 * Math.cos(0.7 * x) - 0.2,
+  x => 1.6 * Math.exp(-((x - 2.6) ** 2) / 0.08) + 0.9 * Math.exp(-((x + 1.5) ** 2) / 4) - 1,
+  x => { const n = (x + 5) * 30; return (4 + 0.025 * n - 0.0000833 * n * n) - 5; },   // quadratic response, N in kg/ha
+];
+const objective = x => OBJECTIVES[+$("obj").value](x);
+function phi(z) { return Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI); }
+function Phi(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }
+function acquisition(mu, sd, best) {
+  const kind = $("acq").value, xi = 0.01;
+  return Array.from(mu, (m, i) => { const s = Math.max(sd[i], 1e-9), z = (m - best - xi) / s;
+    if (kind === "ucb") return m + 2 * s;
+    if (kind === "pi") return Phi(z);
+    return (m - best - xi) * Phi(z) + s * phi(z); });
+}
+function boReset() { const rng = mulberry(Date.now() & 0xffff); S.bo.X = [ -4 + 8 * rng(), -4 + 8 * rng() ]; S.bo.Y = S.bo.X.map(objective); render(); }
+function boStep() {
+  if (S.bo.X.length >= 4) optimise(S.bo.X, S.bo.Y);
+  const fit = gpFit(S.bo.X, S.bo.Y), pr = gpPredict(fit, grid), sd = Array.from(pr.varr, Math.sqrt);
+  const a = acquisition(pr.mu, sd, Math.max(...S.bo.Y));
+  let bi = 0; a.forEach((v, i) => { if (v > a[bi]) bi = i; });
+  S.bo.X.push(grid[bi]); S.bo.Y.push(objective(grid[bi]));
+  syncSliders(); render();
+}
+
+// -------------------------------------------------------------- drawing
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function setupCanvas(c) { const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
+  const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return { ctx, w: r.width, h: r.height }; }
+const PAD = { l: 34, r: 10, t: 10, b: 24 };
+function sx(x, w) { return PAD.l + (x - XMIN) / (XMAX - XMIN) * (w - PAD.l - PAD.r); }
+function sy(y, h) { return PAD.t + (YMAX - y) / (YMAX - YMIN) * (h - PAD.t - PAD.b); }
+function ix(px, w) { return XMIN + (px - PAD.l) / (w - PAD.l - PAD.r) * (XMAX - XMIN); }
+function iy(py, h) { return YMAX - (py - PAD.t) / (h - PAD.t - PAD.b) * (YMAX - YMIN); }
+
+function axes(ctx, w, h) {
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 1; ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui";
+  for (let x = XMIN; x <= XMAX; x++) { ctx.beginPath(); ctx.moveTo(sx(x, w), PAD.t); ctx.lineTo(sx(x, w), h - PAD.b); ctx.stroke();
+    ctx.textAlign = "center"; ctx.fillText(x, sx(x, w), h - 7); }
+  for (let y = YMIN; y <= YMAX; y++) { ctx.beginPath(); ctx.moveTo(PAD.l, sy(y, h)); ctx.lineTo(w - PAD.r, sy(y, h)); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(y, PAD.l - 6, sy(y, h) + 4); }
+}
+function line(ctx, xs, ys, w, h, color, width, dash) {
+  ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+  xs.forEach((x, i) => { const X = sx(x, w), Y = sy(ys[i], h); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+  ctx.stroke(); ctx.setLineDash([]);
+}
+function band(ctx, mu, sd, mult, w, h, alpha) {
+  ctx.beginPath(); ctx.fillStyle = css("--band"); ctx.globalAlpha = alpha;
+  grid.forEach((x, i) => { const X = sx(x, w), Y = sy(mu[i] + mult * sd[i], h); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+  for (let i = grid.length - 1; i >= 0; i--) ctx.lineTo(sx(grid[i], w), sy(mu[i] - mult * sd[i], h));
+  ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+}
+
+const SAMPLE_COLORS = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#ea580c", "#4f46e5", "#be123c"];
+
+function render() {
+  const mode = S.mode, X = mode === "bo" ? S.bo.X : mode === "prior" ? [] : S.X, Y = mode === "bo" ? S.bo.Y : mode === "prior" ? [] : S.Y;
+  const fit = gpFit(X, Y);
+  if (!fit) return;
+  const pred = gpPredict(fit, grid, true), sd = Array.from(pred.varr, Math.sqrt);
+
+  const { ctx, w, h } = setupCanvas($("plot"));
+  ctx.clearRect(0, 0, w, h); axes(ctx, w, h);
+  if ($("showBand").checked) { band(ctx, pred.mu, sd, 2, w, h, 0.35); band(ctx, pred.mu, sd, 1, w, h, 0.35); }
+  if ($("showSamples").checked) drawSamples(pred, S.ns, S.seed).forEach((f, i) => line(ctx, grid, f, w, h, SAMPLE_COLORS[i % 10], 1.2));
+  if (mode === "bo" && $("showTruth").checked) line(ctx, grid, grid.map(objective), w, h, css("--truth"), 1.6, [6, 4]);
+  line(ctx, grid, pred.mu, w, h, css("--mean"), 2.5);
+  X.forEach((x, i) => { ctx.beginPath(); ctx.arc(sx(x, w), sy(Y[i], h), 5.5, 0, 7);
+    ctx.fillStyle = css("--data"); ctx.fill(); ctx.strokeStyle = "white"; ctx.lineWidth = 1.5; ctx.stroke(); });
+  if (mode === "bo" && X.length > 2) {  // number recent evaluations
+    ctx.fillStyle = css("--ink"); ctx.font = "10px system-ui"; ctx.textAlign = "center";
+    X.slice(2).forEach((x, i) => ctx.fillText(i + 1, sx(x, w), sy(Y[i + 2], h) - 9));
+  }
+
+  // acquisition panel
+  $("acqPlot").classList.toggle("hidden", mode !== "bo");
+  if (mode === "bo") {
+    const a = acquisition(pred.mu, sd, Math.max(...Y)), amax = Math.max(...a), amin = Math.min(...a, 0);
+    const c = setupCanvas($("acqPlot")); c.ctx.clearRect(0, 0, c.w, c.h);
+    const ay = v => PAD.t + (1 - (v - amin) / ((amax - amin) || 1)) * (c.h - PAD.t - 18);
+    c.ctx.beginPath(); c.ctx.fillStyle = css("--acq"); c.ctx.globalAlpha = .25;
+    grid.forEach((x, i) => i ? c.ctx.lineTo(sx(x, c.w), ay(a[i])) : c.ctx.moveTo(sx(x, c.w), ay(a[i])));
+    c.ctx.lineTo(sx(XMAX, c.w), ay(amin)); c.ctx.lineTo(sx(XMIN, c.w), ay(amin)); c.ctx.fill(); c.ctx.globalAlpha = 1;
+    c.ctx.beginPath(); c.ctx.strokeStyle = css("--acq"); c.ctx.lineWidth = 2;
+    grid.forEach((x, i) => i ? c.ctx.lineTo(sx(x, c.w), ay(a[i])) : c.ctx.moveTo(sx(x, c.w), ay(a[i]))); c.ctx.stroke();
+    const bi = a.indexOf(amax); c.ctx.setLineDash([4, 3]); c.ctx.beginPath(); c.ctx.moveTo(sx(grid[bi], c.w), PAD.t); c.ctx.lineTo(sx(grid[bi], c.w), c.h - 18); c.ctx.stroke(); c.ctx.setLineDash([]);
+    c.ctx.fillStyle = css("--muted"); c.ctx.font = "11px system-ui"; c.ctx.textAlign = "left";
+    c.ctx.fillText(`${$("acq").selectedOptions[0].text}: next x = ${grid[bi].toFixed(2)}`, PAD.l + 4, c.h - 4);
+  }
+
+  // covariance heatmap
+  const cc = setupCanvas($("covPlot")), m = 60, sub = Array.from({ length: m }, (_, i) => XMIN + (XMAX - XMIN) * i / (m - 1));
+  const C = gpPredict(fit, sub, true).C; let cmax = 1e-12, cmin = 0;
+  for (const v of C) { cmax = Math.max(cmax, v); cmin = Math.min(cmin, v); }
+  const img = cc.ctx.createImageData(m, m);
+  for (let i = 0; i < m * m; i++) { const t = (C[i] - cmin) / (cmax - cmin || 1), [r, g, b] = viridis(t);
+    img.data[4 * i] = r; img.data[4 * i + 1] = g; img.data[4 * i + 2] = b; img.data[4 * i + 3] = 255; }
+  const off = document.createElement("canvas"); off.width = off.height = m; off.getContext("2d").putImageData(img, 0, 0);
+  const side = Math.min(cc.w, cc.h); cc.ctx.imageSmoothingEnabled = false; cc.ctx.clearRect(0, 0, cc.w, cc.h);
+  cc.ctx.drawImage(off, (cc.w - side) / 2, 0, side, side);
+  $("covTitle").textContent = X.length ? "Posterior covariance k(x, x′ | data)" : "Prior covariance k(x, x′)";
+
+  // stats
+  $("s_n").textContent = X.length;
+  $("s_lml").textContent = X.length ? fit.lml.toFixed(2) : "–";
+  $("s_sd").textContent = (sd.reduce((a, b) => a + b, 0) / sd.length).toFixed(3);
+  $("bestRow").classList.toggle("hidden", mode !== "bo");
+  if (mode === "bo" && Y.length) { const bi = Y.indexOf(Math.max(...Y)); $("s_best").textContent = `f(${X[bi].toFixed(2)}) = ${Y[bi].toFixed(3)}`; }
+}
+
+function viridis(t) {
+  const stops = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+  t = Math.min(1, Math.max(0, t)) * (stops.length - 1); const i = Math.min(Math.floor(t), stops.length - 2), f = t - i;
+  return stops[i].map((v, j) => Math.round(v + f * (stops[i + 1][j] - v)));
+}
+
+// ------------------------------------------------------------ controls
+const SLIDERS = { ls: "ls", sv: "sv", nv: "nv", per: "per", al: "al" };
+function fmt(v) { return v < 0.01 ? v.toExponential(1) : v < 10 ? v.toFixed(3) : v.toFixed(1); }
+function syncSliders() {
+  for (const kk in SLIDERS) { $(kk).value = Math.log(S.p[kk]); $("v_" + kk).textContent = fmt(S.p[kk]); }
+  $("v_ns").textContent = S.ns;
+  $("perBox").classList.toggle("hidden", !usesPeriod(S.kernel));
+  $("rqBox").classList.toggle("hidden", S.kernel !== "rq");
+}
+for (const kk in SLIDERS) $(kk).addEventListener("input", e => { S.p[kk] = Math.exp(+e.target.value); syncSliders(); render(); });
+$("kernel").addEventListener("change", e => { S.kernel = e.target.value; syncSliders(); render(); });
+$("ns").addEventListener("input", e => { S.ns = +e.target.value; syncSliders(); render(); });
+["showBand", "showSamples", "showTruth"].forEach(id => $(id).addEventListener("change", render));
+$("resample").onclick = () => { S.seed++; render(); };
+$("optBtn").onclick = () => {
+  const X = S.mode === "bo" ? S.bo.X : S.X, Y = S.mode === "bo" ? S.bo.Y : S.Y;
+  if (X.length < 2) { alert("Add at least two observations first."); return; }
+  optimise(X, Y); syncSliders(); render();
+};
+$("boStep").onclick = boStep;
+$("boRun").onclick = () => { for (let i = 0; i < 5; i++) boStep(); };
+$("boReset").onclick = boReset;
+$("acq").onchange = render;
+$("obj").onchange = boReset;
+
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b === t));
+  S.mode = t.dataset.mode;
+  $("dataCard").classList.toggle("hidden", S.mode !== "regression");
+  $("boCard").classList.toggle("hidden", S.mode !== "bo");
+  $("lgTruth").classList.toggle("hidden", S.mode !== "bo");
+  $("lgAcq").classList.toggle("hidden", S.mode !== "bo");
+  $("optBtn").classList.toggle("hidden", S.mode === "prior");
+  if (S.mode === "bo" && !S.bo.X.length) {   // standard BO surrogate: Matérn 5/2
+    S.kernel = "m52"; $("kernel").value = "m52"; Object.assign(S.p, { ls: 1, sv: 1, nv: 1e-4 }); syncSliders(); boReset();
+  } else render();
+});
+
+function preset(name) {
+  const rng = mulberry(7), noise = () => 0.12 * gauss(rng);
+  const mk = (n, f, lo = -4.5, hi = 4.5) => { S.X = Array.from({ length: n }, () => lo + (hi - lo) * rng()); S.Y = S.X.map(x => f(x) + noise()); };
+  if (name === "sine") mk(14, x => Math.sin(x) + 0.3 * Math.cos(3 * x));
+  if (name === "sparse") { S.X = [-3.5, -1, 0.5, 3]; S.Y = [0.8, -0.6, 0.9, -0.3]; }
+  if (name === "periodic") mk(12, x => Math.sin(2 * Math.PI * x / 2.5) * 1.3, -4.5, 1);
+  if (name === "step") mk(16, x => x < 0 ? -1 : 1);
+  if (name === "trend") mk(14, x => 0.35 * x + 0.4 * Math.sin(2 * x));
+  if (name === "clear") { S.X = []; S.Y = []; }
+  render();
+}
+document.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => preset(b.dataset.preset));
+
+// --------------------------------------- mouse: add, drag, delete points
+let drag = -1;
+const plot = $("plot");
+function hit(e) { const r = plot.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  return { px, py, w: r.width, h: r.height,
+    idx: S.X.findIndex((x, i) => Math.hypot(sx(x, r.width) - px, sy(S.Y[i], r.height) - py) < 9) }; }
+plot.addEventListener("contextmenu", e => e.preventDefault());
+plot.addEventListener("pointerdown", e => {
+  if (S.mode !== "regression") return;
+  const hp = hit(e);
+  if (e.button === 2 || e.shiftKey) { if (hp.idx >= 0) { S.X.splice(hp.idx, 1); S.Y.splice(hp.idx, 1); render(); } return; }
+  if (hp.idx >= 0) drag = hp.idx;
+  else { S.X.push(ix(hp.px, hp.w)); S.Y.push(iy(hp.py, hp.h)); drag = S.X.length - 1; render(); }
+  plot.setPointerCapture(e.pointerId);
+});
+plot.addEventListener("pointermove", e => {
+  if (drag < 0) return; const hp = hit(e);
+  S.X[drag] = Math.min(XMAX, Math.max(XMIN, ix(hp.px, hp.w))); S.Y[drag] = Math.min(YMAX, Math.max(YMIN, iy(hp.py, hp.h)));
+  render();
+});
+plot.addEventListener("pointerup", () => { drag = -1; });
+window.addEventListener("resize", render);
+
+syncSliders();
+preset("sparse");
+</script>
+</body>
+</html>
