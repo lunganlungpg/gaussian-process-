@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gaussian Process Playground</title>
+<meta name="claude:search" content="An interactive Gaussian process regression playground. Click a plot to add data points, drag sliders for kernel length scale, variance and noise, and watch the posterior mean, credible band, sampled functions and covariance heatmap update. Includes a kernel prior explorer and a step-by-step Bayesian optimisation demo with expected improvement.">
 <style>
   :root {
     --bg: #f8fafc; --panel: #ffffff; --ink: #1f2430; --muted: #6b7280; --line: #e5e7eb;
@@ -11,9 +12,11 @@
     --accent: #2563eb;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #0f1115; --panel: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a;
+    :root:not([data-theme=light]) { --bg: #0f1115; --panel: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a;
             --mean: #60a5fa; --band: #1e3a8a; --data: #f87171; --truth: #6b7280; --acq: #34d399; --accent: #60a5fa; }
   }
+  :root[data-theme=dark] { --bg: #0f1115; --panel: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a;
+            --mean: #60a5fa; --band: #1e3a8a; --data: #f87171; --truth: #6b7280; --acq: #34d399; --accent: #60a5fa; }
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
   header { padding: 18px 24px 6px; }
@@ -120,6 +123,7 @@ log p(y|X) = −½yᵀα − Σlog Lᵢᵢ − n/2·log2π</div>
       <div class="btns">
         <button class="primary" id="optBtn" title="Maximise the log marginal likelihood (Nelder–Mead)">Fit hyperparameters</button>
       </div>
+      <div class="hint" id="optMsg"></div>
     </div>
 
     <div class="card">
@@ -461,7 +465,8 @@ $("ns").addEventListener("input", e => { S.ns = +e.target.value; syncSliders(); 
 $("resample").onclick = () => { S.seed++; render(); };
 $("optBtn").onclick = () => {
   const X = S.mode === "bo" ? S.bo.X : S.X, Y = S.mode === "bo" ? S.bo.Y : S.Y;
-  if (X.length < 2) { alert("Add at least two observations first."); return; }
+  if (X.length < 2) { $("optMsg").textContent = "Add at least two observations first."; return; }
+  $("optMsg").textContent = "";
   optimise(X, Y); syncSliders(); render();
 };
 $("boStep").onclick = boStep;
