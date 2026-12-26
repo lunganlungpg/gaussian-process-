@@ -89,3 +89,12 @@ def test_bayes_opt_finds_maximum():
     X, y, hist = bayesian_optimization(f, (-2, 2), n_init=3, n_iter=8)
     assert abs(X[np.argmax(y)] - 0.3) < 0.05
     assert len(hist) == 8
+
+
+@pytest.mark.parametrize("k", [RBF(0.7), Matern(0.5, nu=0.5), Matern(0.5, nu=2.5),
+                               Periodic(1.0, 2.0), RationalQuadratic(0.8, 2.0)], ids=repr)
+@pytest.mark.parametrize("offset", [2.8e6, 1e8, 1.7e9])
+def test_inputs_far_from_zero(k, offset):
+    X = np.arange(20) / 8
+    assert np.allclose(k(X + offset), k(X), atol=1e-7)
+    assert np.allclose(k(X[:5] + offset, X + offset), k(X[:5], X), atol=1e-7)

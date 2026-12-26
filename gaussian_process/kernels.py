@@ -15,8 +15,15 @@ def _as_2d(X):
 
 
 def _sqdist(X1, X2, length_scale):
-    X1 = _as_2d(X1) / length_scale
-    X2 = _as_2d(X2) / length_scale
+    """Squared distances between the rows, in units of the length scale.
+
+    Both inputs are first moved by the mean of X1. No distance changes, but
+    values far from zero (years in seconds, map coordinates) keep their digits.
+    """
+    X1, X2 = _as_2d(X1), _as_2d(X2)
+    centre = X1.mean(axis=0) if len(X1) else 0.0
+    X1 = (X1 - centre) / length_scale
+    X2 = (X2 - centre) / length_scale
     d = (
         np.sum(X1**2, axis=1)[:, None]
         + np.sum(X2**2, axis=1)[None, :]
