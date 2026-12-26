@@ -98,3 +98,32 @@ def test_inputs_far_from_zero(k, offset):
     X = np.arange(20) / 8
     assert np.allclose(k(X + offset), k(X), atol=1e-7)
     assert np.allclose(k(X[:5] + offset, X + offset), k(X[:5], X), atol=1e-7)
+
+
+def test_white_noise_kernel_smooths_at_the_training_points():
+    """predict(X) with the very array used in fit must equal predict(a copy of it)."""
+    rng = np.random.default_rng(0)
+    X = np.linspace(0, 10, 30)[:, None]
+    y = np.sin(X[:, 0]) + 0.3 * rng.standard_normal(30)
+    gp = GaussianProcessRegressor(RBF() + WhiteNoise(0.09), noise=1e-6).fit(X, y)
+    same = GaussianProcessRegressor(RBF(), noise=0.09 + 1e-6).fit(X, y)
+    for new in (X, X.copy(), gp.X_train):
+        assert np.allclose(gp.predict(new), same.predict(X), atol=1e-6)
+        sd = gp.predict(new, return_std=True)[1]
+        assert np.allclose(sd**2, same.predict(X, return_std=True)[1] ** 2 + 0.09, atol=1e-6)
+
+
+def test_model_keeps_its_own_copy_of_the_data():
+    X, y = np.linspace(0, 3, 8)[:, None], np.arange(8.0)
+    gp = GaussianProcessRegressor(RBF(), noise=0.01).fit(X, y)
+    before = gp.predict([1.3])
+    X += 100
+    assert np.allclose(gp.predict([1.3]), before)
+
+
+def test_large_variance_without_noise():
+    """Yields in kg/ha: the covariance is about a million."""
+    X = np.linspace(0, 10, 60)
+    gp = GaussianProcessRegressor(RBF(3.0, 1e8), noise=0.0).fit(X, 4000 + 500 * np.sin(X))
+    assert np.allclose(gp.predict([4.44]), 4000 + 500 * np.sin(4.44), atol=5)
+    assert np.isfinite(gp.sample_y(np.linspace(0, 10, 300), 2)).all()

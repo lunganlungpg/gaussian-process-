@@ -10,6 +10,12 @@ from .kernels import RBF, Kernel, _as_2d
 JITTER = 1e-10
 
 
+def _add_to_diagonal(K, noise):
+    """Noise, and a tiny share of the size of K that keeps the factorization stable."""
+    K[np.diag_indices_from(K)] += noise + JITTER * max(1.0, np.mean(np.diag(K)))
+    return K
+
+
 class GaussianProcessRegressor:
     """GP regression with Gaussian likelihood.
 
@@ -47,7 +53,7 @@ class GaussianProcessRegressor:
 
     # ------------------------------------------------------------------ fit
     def fit(self, X, y):
-        self.X_train = _as_2d(X)
+        self.X_train = _as_2d(X).copy()  # later changes of X must not reach the model
         y = np.asarray(y, dtype=float).ravel()
         if self.normalize_y:
             self._y_mean, self._y_std = y.mean(), y.std() or 1.0
@@ -61,8 +67,7 @@ class GaussianProcessRegressor:
         return self
 
     def _factorize(self):
-        K = self.kernel(self.X_train)
-        K[np.diag_indices_from(K)] += self.noise + JITTER
+        K = _add_to_diagonal(self.kernel(self.X_train), self.noise)
         self.L_ = cholesky(K, lower=True)
         self.alpha_ = cho_solve((self.L_, True), self.y_train)
 
@@ -78,7 +83,9 @@ class GaussianProcessRegressor:
                 return mean, np.sqrt(self.kernel.diag(X))
             return mean
 
-        K_s = self.kernel(self.X_train, X)
+        # WhiteNoise tells "the same observations" by the same array. A new prediction
+        # is not the old observation, so the two must be different arrays here.
+        K_s = self.kernel(self.X_train, X.copy() if X is self.X_train else X)
         mean = K_s.T @ self.alpha_
         v = solve_triangular(self.L_, K_s, lower=True)
         mean = mean * self._y_std + self._y_mean
@@ -94,8 +101,11 @@ class GaussianProcessRegressor:
         """Draw functions from the prior (before fit) or posterior (after fit)."""
         rng = np.random.default_rng(random_state) if random_state is not None else self.rng
         mean, cov = self.predict(X, return_cov=True)
-        cov = cov + 1e-8 * np.eye(len(cov))
-        L = np.linalg.cholesky(cov)
+        # rounding errors have the size of the prior variance, also where cov is small
+        prior = np.mean(self.kernel.diag(_as_2d(X)))
+        if self.X_train is not None:
+            prior *= self._y_std**2
+        L = np.linalg.cholesky(cov + 1e-8 * max(1.0, prior) * np.eye(len(cov)))
         return mean[:, None] + L @ rng.standard_normal((len(mean), n_samples))
 
     # ---------------------------------------------- marginal likelihood
@@ -106,8 +116,7 @@ class GaussianProcessRegressor:
             self.kernel.theta = theta[:-1]
             self.noise = float(np.exp(theta[-1]))
         try:
-            K = self.kernel(self.X_train)
-            K[np.diag_indices_from(K)] += self.noise + JITTER
+            K = _add_to_diagonal(self.kernel(self.X_train), self.noise)
             L = cholesky(K, lower=True)
             alpha = cho_solve((L, True), self.y_train)
             n = len(self.y_train)
