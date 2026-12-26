@@ -4,19 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gaussian Process Playground</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%237450c4'/%3E%3Cg fill='%23fff'%3E%3Cpath d='M2.4 10.6C5 4.500 6.500 4.500 8 7.600S11.500 10 13.600 3.600V7.600C11.500 14 9.500 14 8 11.500S5 9 2.400 13.400z' opacity='.55'/%3E%3Cpath d='M2.4 12C5 6.6 6.500 6.600 8 9.500S11.500 12 13.600 5.600' fill='none' stroke='%23fff' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="canonical" href="https://lunganlungpg.github.io/gaussian-process-/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://lunganlungpg.github.io/gaussian-process-/">
+<meta property="og:title" content="Gaussian process playground">
+<meta property="og:description" content="Click to add observations, change the kernel and watch the prediction and its uncertainty move.">
+<meta property="og:image" content="https://lunganlungpg.github.io/gaussian-process-/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Gaussian process playground, with a picture from the page">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="Click to add observations, change the kernel and watch the prediction and its uncertainty move.">
 <meta name="claude:search" content="An interactive Gaussian process regression playground. Click a plot to add data points, drag sliders for kernel length scale, variance and noise, and watch the posterior mean, credible band, sampled functions and covariance heatmap update. Includes a kernel prior explorer and a step-by-step Bayesian optimisation demo with expected improvement.">
 <style>
   :root {
     --bg: #f8fafc; --panel: #ffffff; --ink: #1f2430; --muted: #6b7280; --line: #e5e7eb;
     --mean: #2563eb; --band: #93c5fd; --data: #dc2626; --truth: #9ca3af; --acq: #059669;
-    --accent: #2563eb;
+    --accent: #2563eb; --on-accent: #fff;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme=light]) { --bg: #0f1115; --panel: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a;
-            --mean: #60a5fa; --band: #1e3a8a; --data: #f87171; --truth: #6b7280; --acq: #34d399; --accent: #60a5fa; }
+            --mean: #60a5fa; --band: #1e3a8a; --data: #f87171; --truth: #6b7280; --acq: #34d399; --accent: #60a5fa; --on-accent: #0b1220; }
   }
   :root[data-theme=dark] { --bg: #0f1115; --panel: #171a21; --ink: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a;
-            --mean: #60a5fa; --band: #1e3a8a; --data: #f87171; --truth: #6b7280; --acq: #34d399; --accent: #60a5fa; }
+            --mean: #60a5fa; --band: #1e3a8a; --data: #f87171; --truth: #6b7280; --acq: #34d399; --accent: #60a5fa; --on-accent: #0b1220; }
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
   header { padding: 18px 24px 6px; }
@@ -41,10 +53,10 @@
   select, button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
   select { width: 100%; }
   button { cursor: pointer; }
-  button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); margin: 6px 0; }
-  h3 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  h2 { margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   .stat { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; padding: 3px 0; border-bottom: 1px dashed var(--line); }
   .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
@@ -80,12 +92,12 @@
     </div>
     <div class="row">
       <div class="card">
-        <h3 id="covTitle">Posterior covariance k(x, x′ | data)</h3>
+        <h2 id="covTitle">Posterior covariance k(x, x′ | data)</h2>
         <canvas id="covPlot"></canvas>
         <div class="hint">Bright means strongly correlated. Observations "carve out" the covariance near each data point.</div>
       </div>
       <div class="card">
-        <h3>What is being computed</h3>
+        <h2>What is being computed</h2>
         <div class="eq" id="eq">K  = k(X,X) + σ²ₙI
 L  = chol(K)
 α  = Lᵀ\(L\y)
@@ -99,8 +111,8 @@ log p(y|X) = −½yᵀα − Σlog Lᵢᵢ − n/2·log2π</div>
 
   <aside>
     <div class="card">
-      <h3>Kernel</h3>
-      <select id="kernel">
+      <h2>Kernel</h2>
+      <select id="kernel" aria-label="Kernel">
         <option value="rbf">RBF / squared exponential</option>
         <option value="m12">Matérn ν = 1/2 (exponential)</option>
         <option value="m32">Matérn ν = 3/2</option>
@@ -110,15 +122,15 @@ log p(y|X) = −½yᵀα − Σlog Lᵢᵢ − n/2·log2π</div>
         <option value="lin">Linear</option>
         <option value="rbfper">RBF × Periodic (locally periodic)</option>
       </select>
-      <label>length scale ℓ <b id="v_ls"></b></label>
+      <label for="ls">length scale ℓ <b id="v_ls"></b></label>
       <input type="range" id="ls" min="-2.3" max="1.6" step="0.01" value="0">
-      <label>signal variance s² <b id="v_sv"></b></label>
+      <label for="sv">signal variance s² <b id="v_sv"></b></label>
       <input type="range" id="sv" min="-2.3" max="1.6" step="0.01" value="0">
-      <label>noise variance σ²ₙ <b id="v_nv"></b></label>
+      <label for="nv">noise variance σ²ₙ <b id="v_nv"></b></label>
       <input type="range" id="nv" min="-9.2" max="0.7" step="0.01" value="-4.6">
-      <div id="perBox"><label>period p <b id="v_per"></b></label>
+      <div id="perBox"><label for="per">period p <b id="v_per"></b></label>
       <input type="range" id="per" min="-0.7" max="1.8" step="0.01" value="0.9"></div>
-      <div id="rqBox"><label>mixture α <b id="v_al"></b></label>
+      <div id="rqBox"><label for="al">mixture α <b id="v_al"></b></label>
       <input type="range" id="al" min="-2.3" max="2.3" step="0.01" value="0"></div>
       <div class="btns">
         <button class="primary" id="optBtn" title="Maximise the log marginal likelihood (Nelder–Mead)">Fit hyperparameters</button>
@@ -127,16 +139,16 @@ log p(y|X) = −½yᵀα − Σlog Lᵢᵢ − n/2·log2π</div>
     </div>
 
     <div class="card">
-      <h3>Display</h3>
+      <h2>Display</h2>
       <label class="check"><input type="checkbox" id="showBand" checked> 95% credible band</label>
       <label class="check"><input type="checkbox" id="showSamples" checked> function samples</label>
-      <label>number of samples <b id="v_ns"></b></label>
+      <label for="ns">number of samples <b id="v_ns"></b></label>
       <input type="range" id="ns" min="1" max="10" step="1" value="3">
       <div class="btns"><button id="resample">Resample</button></div>
     </div>
 
     <div class="card" id="dataCard">
-      <h3>Data</h3>
+      <h2>Data</h2>
       <div class="btns">
         <button data-preset="sine">Noisy sine</button>
         <button data-preset="sparse">Sparse</button>
@@ -148,7 +160,7 @@ log p(y|X) = −½yᵀα − Σlog Lᵢᵢ − n/2·log2π</div>
     </div>
 
     <div class="card hidden" id="boCard">
-      <h3>Bayesian optimisation</h3>
+      <h2>Bayesian optimisation</h2>
       <label>acquisition function</label>
       <select id="acq">
         <option value="ei">Expected improvement</option>
@@ -171,7 +183,7 @@ log p(y|X) = −½yᵀα − Σlog Lᵢᵢ − n/2·log2π</div>
     </div>
 
     <div class="card">
-      <h3>Statistics</h3>
+      <h2>Statistics</h2>
       <div class="stat"><span>observations n</span><b id="s_n">0</b></div>
       <div class="stat"><span>log marginal likelihood</span><b id="s_lml">–</b></div>
       <div class="stat"><span>mean predictive σ</span><b id="s_sd">–</b></div>
